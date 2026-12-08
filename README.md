@@ -10,6 +10,8 @@ This specification defines the AAuth authorization protocol for agent-to-resourc
 
 This document is being worked on by the OpenID Foundation AAuth Working Group. It was contributed as [draft-hardt-oauth-aauth-protocol-11](https://datatracker.ietf.org/doc/draft-hardt-oauth-aauth-protocol/11/).
 
+The latest published draft is at [https://openid.net/specs/aauth-protocol-1_0.html](https://openid.net/specs/aauth-protocol-1_0.html).
+
 ## Builds
 
 You can view the latest editors' draft at [https://openid.github.io/aauth-protocol/main.html](https://openid.github.io/aauth-protocol/main.html).
