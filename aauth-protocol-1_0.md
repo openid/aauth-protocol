@@ -2251,10 +2251,11 @@ This section profiles HTTP Message Signatures ([@!RFC9421]) for AAuth. Signing r
 
 AAuth uses two signature algorithms, `ML-DSA-65` ([@!RFC9964]) and `RS256` ([@!RFC7518], Section 3.3):
 
-- A key a server publishes at its `jwks_uri` (an AP, PS, AS, or resource) MUST be `ML-DSA-65`. Every token a server signs, and every request it signs under the `jwks_uri` scheme (#keying-material), is therefore `ML-DSA-65`.
-- An agent's signing key, the key bound in the `cnf` of its tokens, SHOULD be `RS256` and MAY be `ML-DSA-65`. An `RS256` key MUST have a modulus of at least 2048 bits.
+- A key a PS, AS, or resource publishes at its `jwks_uri` MUST be `ML-DSA-65`. Every token a PS, AS, or resource signs, and every request it signs under the `jwks_uri` scheme (#keying-material), is therefore `ML-DSA-65`.
+- A key an AP publishes at its `jwks_uri` SHOULD be `ML-DSA-65`. An AP that cannot use `ML-DSA-65`, such as a self-hosted AP whose key storage does not support it, MAY use `RS256`.
+- An agent's signing key, the key bound in the `cnf` of its tokens, SHOULD be `RS256` and MAY be `ML-DSA-65`.
 
-`RS256` is for agent keys only. A server MUST NOT publish an `RS256` key at its `jwks_uri` for AAuth, and a verifier MUST reject a token or request signature whose key it obtained from a `jwks_uri` when that key is not `ML-DSA-65`. Every verifier MUST support both algorithms for agent keys. (#why-algorithms) gives the reasons.
+An `RS256` key MUST have a modulus of at least 2048 bits. `RS256` is for agent keys and for APs that cannot use `ML-DSA-65`. A PS, AS, or resource MUST NOT publish an `RS256` key at its `jwks_uri` for AAuth, and a verifier MUST reject a token or request signature whose key it obtained from the `jwks_uri` of a PS, AS, or resource when that key is not `ML-DSA-65`. Every verifier MUST support both algorithms for agent keys and AP keys. (#why-algorithms) gives the reasons.
 
 Algorithm identifiers are values from the IANA "JSON Web Signature and Encryption Algorithms" registry [@!IANA.JOSE.Algorithms], carried in the `alg` member of the JWK ([@!RFC7517]).
 
@@ -2390,7 +2391,7 @@ Agent tokens (#agent-tokens), person tokens (#person-tokens), resource tokens (#
 
 Header:
 
-- `alg`: Signing algorithm, per (#signature-algorithms). A fully-specified identifier is REQUIRED; a server signs with `ML-DSA-65`. Implementations MUST NOT accept `none`, the polymorphic `EdDSA` identifier, or any symmetric algorithm.
+- `alg`: Signing algorithm, per (#signature-algorithms). A fully-specified identifier is REQUIRED. A PS, AS, or resource signs with `ML-DSA-65`; an AP signs with `ML-DSA-65`, or with `RS256` if it cannot use `ML-DSA-65`. Implementations MUST NOT accept `none`, the polymorphic `EdDSA` identifier, or any symmetric algorithm.
 - `typ`: The token type, `aa-<type>+jwt`. A recipient MUST check `typ` before acting on any AAuth JWT (#person-token-not-authorization).
 - `kid`: Key identifier of the issuer's signing key in its JWKS.
 
@@ -3046,7 +3047,7 @@ All HTTPS connections MUST use TLS 1.2 or later, following the recommendations i
 
 ## Quantum Adversaries {#quantum-adversaries}
 
-Keys at a `jwks_uri` are `ML-DSA-65` (#signature-algorithms) and resist a quantum adversary. An `RS256` agent key does not. Its exposure is bounded instead: the agent generates a new key with each agent token (#agent-token-structure), and a forged signature is useful only while a verifier accepts the key, which ends when the agent token expires. A signature captured today and broken later gains the adversary nothing, unlike ciphertext. If breaking an `RS256` key within an agent token's lifetime becomes feasible, agents move to `ML-DSA-65`, which every verifier already supports; shortening the agent token's lifetime is the first response (#why-algorithms).
+Keys at the `jwks_uri` of a PS, AS, or resource are `ML-DSA-65` (#signature-algorithms) and resist a quantum adversary, as do AP keys that are `ML-DSA-65`. An `RS256` agent key does not. Its exposure is bounded instead: the agent generates a new key with each agent token (#agent-token-structure), and a forged signature is useful only while a verifier accepts the key, which ends when the agent token expires. A signature captured today and broken later gains the adversary nothing, unlike ciphertext. If breaking an `RS256` key within an agent token's lifetime becomes feasible, agents move to `ML-DSA-65`, which every verifier already supports; shortening the agent token's lifetime is the first response (#why-algorithms).
 
 ## Non-Repudiation and Audit After Key Rotation
 
@@ -3546,9 +3547,11 @@ A recipient cannot distinguish a token it never saw from one it saw and no longe
 
 Any report to the agent provider, even a count of downstream revocations, would tell it which resources the person uses through that agent, which is what the PS exists to keep from it. The AS's report to the PS discloses nothing, since the PS already knows the resource as the person token's `aud`. The person is the party the rule protects, so a PS MAY report the per-recipient outcome to them.
 
-### Why ML-DSA-65 for Server Keys and RS256 for Agent Keys {#why-algorithms}
+### Why ML-DSA-65 and RS256 {#why-algorithms}
 
 **Server keys are long-lived.** A key at a `jwks_uri` signs for as long as it is published. A quantum adversary that recovers an AP's key can mint agent tokens for every agent at that AP until the key is removed, and one that recovers a PS's or AS's key can mint person or auth tokens. These keys need a post-quantum algorithm now. `ML-DSA-65` rather than `ML-DSA-44`: `ML-DSA-44` saves about 1.2 KB per signature, but the macOS Secure Enclave holds only `ML-DSA-65` and `ML-DSA-87` keys, so verifiers would need `ML-DSA-65` regardless.
+
+**An AP that cannot use `ML-DSA-65` uses `RS256`.** A self-hosted AP may keep its key in a hardware security key, a TPM, or a key management service that supports `RSA` but not yet `ML-DSA`, or run on a platform whose libraries lack `ML-DSA`. Requiring `ML-DSA-65` would exclude those APs. The cost is limited to the AP's own agents: an adversary who recovers an `RS256` AP key can mint agent tokens for that AP's agents until the AP replaces the key. For a self-hosted AP, those are one person's agents. PS, AS, and resource keys, whose tokens vouch for people and grant authorization, stay `ML-DSA-65`. Every verifier supports `RS256` already for agent keys, so allowing it for AP keys adds no algorithm.
 
 **Agent keys are short-lived.** An agent generates a new key each time it refreshes its agent token (#agent-token-structure), and a verifier accepts the key only while a token binding it is unexpired. An adversary has to break an agent key within one agent token's lifetime: at most 24 hours, and typically one hour.
 
@@ -3559,11 +3562,11 @@ Any report to the agent provider, even a count of downstream revocations, would 
 | `ML-DSA-65` | 8,335 bytes | 4,429 bytes | 12,858 bytes |
 | `RS256` (2048-bit) | 5,327 bytes | 361 bytes | 5,782 bytes |
 
-An `ML-DSA-65` agent key exceeds the default 8 KB limit on a single header field in nginx and Apache httpd, and the 10 KB limit on all request headers in Amazon API Gateway HTTP APIs, and it leaves 3.5 KB of the Node.js 16 KB default for every other header. An `RS256` agent key fits all of them. Agents move to `ML-DSA-65` when breaking a classical key within an agent token's lifetime becomes feasible, or sooner where the request path accommodates the size, which is why every verifier supports `ML-DSA-65` for agent keys now.
+An `ML-DSA-65` agent key exceeds the default 8 KB limit on a single header field in nginx and Apache httpd, and the 10 KB limit on all request headers in Amazon API Gateway HTTP APIs, and it leaves 3.5 KB of the Node.js 16 KB default for every other header. An `RS256` agent key fits all of them. With an `RS256` AP key, the three fields measure 1,707 bytes with an `RS256` agent key and 8,783 bytes with an `ML-DSA-65` agent key. Agents move to `ML-DSA-65` when breaking a classical key within an agent token's lifetime becomes feasible, or sooner where the request path accommodates the size, which is why every verifier supports `ML-DSA-65` for agent keys now.
 
 **Why `RS256` for the classical algorithm.** OpenID Connect requires every OpenID Provider to support `RS256` ([@!OpenID.Core], Section 15.1), so it is present in every OpenID Connect and JOSE library and every cloud key management service an implementer is likely to use. `RSA` verification is faster than `Ed25519` or `ES256` verification, and a verifier checks an agent signature on every request. `Ed25519` would save about 650 bytes per request. Generating an `RSA` key takes tens of milliseconds, once per agent token.
 
-**Why not `ES256`.** `ES256` was RECOMMENDED for hardware-backed keys on platforms without `Ed25519`. Agent keys are generated in software with each agent token, so hardware matters only for server keys, and those are `ML-DSA-65`.
+**Why not `ES256`.** `ES256` was RECOMMENDED for hardware-backed keys on platforms without `Ed25519`. Agent keys are generated in software with each agent token, so hardware matters only for server keys. Those are `ML-DSA-65`, or `RS256` for an AP whose key storage lacks `ML-DSA`; hardware security keys, TPMs, and key management services that lack `ML-DSA` support `RSA`.
 
 ### In Brief
 
@@ -3692,7 +3695,7 @@ The technology described in this specification was made available from contribut
 [[ To be removed from the final specification ]]
 
 - -01
-  - `ML-DSA-65` for every key at a `jwks_uri`, and `RS256` for agent keys, replace `Ed25519` (MUST) and `ES256` (SHOULD) ((#signature-algorithms), (#why-algorithms), (#quantum-adversaries)). Every verifier supports both.
+  - `ML-DSA-65` and `RS256` replace `Ed25519` (MUST) and `ES256` (SHOULD) ((#signature-algorithms), (#why-algorithms), (#quantum-adversaries)). PS, AS, and resource keys are `ML-DSA-65`; AP keys are `ML-DSA-65`, or `RS256` for an AP that cannot use `ML-DSA-65`; agent keys are `RS256` or `ML-DSA-65`. Every verifier supports both.
   - An agent generates a new signing key each time it refreshes its agent token (#agent-token-structure).
 
 - -00

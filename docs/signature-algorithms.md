@@ -8,16 +8,17 @@ AAuth has two mandatory-to-implement (MTI) algorithms: `ML-DSA-65` ([RFC 9964](h
 
 | Key | Algorithm | Lifetime |
 |---|---|---|
-| Server key: any key an AP, PS, AS or resource publishes at its `jwks_uri` | `ML-DSA-65` only | months to years |
+| PS, AS and resource keys, published at a `jwks_uri` | `ML-DSA-65` only | months to years |
+| AP key, published at a `jwks_uri` | `ML-DSA-65` (SHOULD), `RS256` (MAY) for an AP that cannot use `ML-DSA-65` | months to years |
 | Agent key: the key bound in `cnf` of an agent's tokens | `RS256` (SHOULD), `ML-DSA-65` (MAY) | one agent token, at most 24 hours |
 
-- Every verifier supports both algorithms for agent keys.
-- `RS256` is for agent keys only. A server does not publish an `RS256` key at its `jwks_uri`, and a verifier rejects a non-`ML-DSA-65` key obtained from a `jwks_uri`.
+- Every verifier supports both algorithms for agent keys and AP keys.
+- `RS256` is for agent keys and for APs that cannot use `ML-DSA-65`. A PS, AS or resource does not publish an `RS256` key at its `jwks_uri`, and a verifier rejects a non-`ML-DSA-65` key obtained from a PS, AS or resource `jwks_uri`.
 - An agent generates a new signing key each time it refreshes its agent token.
 - `RS256` keys have a modulus of at least 2048 bits.
 - `Ed25519` (previously MUST) and `ES256` (previously SHOULD) are removed.
 
-The split follows from one observation. A quantum adversary gains from breaking a signing key only while verifiers still accept it. Server keys stay valid for months or years, so they need a post-quantum algorithm now. Agent keys stay valid for one agent token's lifetime, and they travel on every request, so the algorithm for them is chosen on size.
+The split follows from one observation. A quantum adversary gains from breaking a signing key only while verifiers still accept it. Server keys stay valid for months or years, so they need a post-quantum algorithm now; the one exception is an AP that cannot use `ML-DSA-65`. Agent keys stay valid for one agent token's lifetime, and they travel on every request, so the algorithm for them is chosen on size.
 
 ## Server keys: ML-DSA-65
 
@@ -36,6 +37,13 @@ The split follows from one observation. A quantum adversary gains from breaking 
 - **Guidance.** The UK NCSC recommends `ML-DSA-65`, and Germany's BSI lists `ML-DSA-65` and `ML-DSA-87` ([Fraunhofer AISEC comparison](https://www.aisec.fraunhofer.de/en/spotlights/Competence-Center-PQC/developments-in-pqc.html)). A deployment limited to `ML-DSA-44` is outside both lists.
 - **Saving.** `ML-DSA-44` would save about 1.2 KB per agent token after base64url encoding. That saving does not outweigh the three points above.
 
+**An AP that cannot use `ML-DSA-65` uses `RS256`.** A self-hosted AP may keep its key in a hardware security key, a TPM or a key management service that supports `RSA` but not yet `ML-DSA`, or run on a platform whose libraries lack `ML-DSA`. Requiring `ML-DSA-65` would exclude those APs.
+
+- **Exposure.** An `RS256` AP key is long-lived and not quantum-resistant. An adversary who recovers it can mint agent tokens for that AP's agents until the AP replaces the key. For a self-hosted AP, those are one person's agents.
+- **Containment.** PS, AS and resource keys stay `ML-DSA-65`. Their tokens vouch for people and grant authorization across every agent, so they carry the larger risk.
+- **No new algorithm.** Every verifier already supports `RS256` for agent keys, so allowing it for AP keys adds nothing to implement.
+- **Smaller requests.** An `RS256` AP signature is 256 bytes, against 3,309 for `ML-DSA-65` (table below).
+
 ## Agent keys: RS256
 
 **An agent key is exposed for one agent token's lifetime.** The agent generates a new key with each agent token. A verifier accepts the key only while a token binding it is unexpired: at most 24 hours, and typically one hour. To forge a request, an adversary has to break the key inside that window. Signatures differ from ciphertext here: a signature recorded today and broken later gains the adversary nothing, because no verifier accepts the key by then.
@@ -46,7 +54,7 @@ The split follows from one observation. A quantum adversary gains from breaking 
 - `Signature`, holding the agent's signature over the request
 - `Signature-Input`
 
-The agent key appears twice: as the public key in the token, and as the request signature. With an `ML-DSA-65` AP key:
+The agent key appears twice: as the public key in the token, and as the request signature. The AP key appears once, as the token's signature. With an `ML-DSA-65` AP key:
 
 | Agent key | `Signature-Key` | `Signature` | All three fields |
 |---|--:|--:|--:|
@@ -55,6 +63,13 @@ The agent key appears twice: as the public key in the token, and as the request 
 | `RS256` (2048-bit) | 5,327 B | 361 B | 5,782 B |
 | `ES256` | 4,998 B | 105 B | 5,197 B |
 | `Ed25519` | 4,938 B | 105 B | 5,137 B |
+
+With an `RS256` AP key:
+
+| Agent key | `Signature-Key` | `Signature` | All three fields |
+|---|--:|--:|--:|
+| `ML-DSA-65` | 4,260 B | 4,429 B | 8,783 B |
+| `RS256` (2048-bit) | 1,252 B | 361 B | 1,707 B |
 
 Field sizes count the field name and value. The total adds `Signature-Input` and a CRLF per field.
 
@@ -95,7 +110,7 @@ An `ML-DSA-65` agent key would break agent requests at default settings on nginx
 - **Verification cost.** A verifier checks an agent signature on every request. `RS256` verifies in 9 µs, against 31–32 µs for `Ed25519` and `ES256` and 67 µs for `ML-DSA-65`.
 - **Cost of the choice.** `Ed25519` would save about 645 bytes per request (5,137 B against 5,782 B). `RSA` key generation takes about 20 ms, once per agent token. Neither cost matters at the scale of an agent request.
 
-**Why not `ES256`.** `ES256` was RECOMMENDED for platforms whose hardware keystores lack `Ed25519`. Agent keys are now generated in software with each agent token, so hardware matters only for server keys, and those are `ML-DSA-65`.
+**Why not `ES256`.** `ES256` was RECOMMENDED for platforms whose hardware keystores lack `Ed25519`. Agent keys are now generated in software with each agent token, so hardware matters only for server keys. Those are `ML-DSA-65`, or `RS256` for an AP whose key storage lacks `ML-DSA`; hardware security keys, TPMs and key management services that lack `ML-DSA` support `RSA`.
 
 **Why not `Ed25519`.** It was the MUST, and it is the smallest option. Keeping it would make three MTI algorithms instead of two. Its advantage over `RS256` is 645 bytes on a request that fits every listed limit either way.
 
