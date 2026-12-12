@@ -513,7 +513,7 @@ An agent provider (AP) is the server that issues an agent its identity. An AP is
 
 An AP does four things in the protocol:
 
-- **Issues agent tokens.** An agent MUST obtain an agent token from its agent provider before participating in the AAuth protocol. The agent generates a signing key pair (Ed25519 is RECOMMENDED), proves its identity to the AP through a platform-specific mechanism, and the AP issues an agent token binding the agent's public key to its identifier (#agent-token-structure). The mechanism for proving identity is platform-dependent; see [@?I-D.hardt-aauth-bootstrap] for common patterns, including self-hosted agents, browser-based applications, and mobile applications, and for the key-refresh ceremony.
+- **Issues agent tokens.** An agent MUST obtain an agent token from its agent provider before participating in the AAuth protocol. The agent generates a signing key pair (#signature-algorithms), proves its identity to the AP through a platform-specific mechanism, and the AP issues an agent token binding the agent's public key to its identifier (#agent-token-structure). The mechanism for proving identity is platform-dependent; see [@?I-D.hardt-aauth-bootstrap] for common patterns, including self-hosted agents, browser-based applications, and mobile applications, and for the key-refresh ceremony.
 - **Issues sub-agent tokens.** An AP issues a sub-agent its own identifier and agent token, marked with `parent_agent`, under the rules in (#sub-agents).
 - **Evaluates policy.** The AP decides whether to keep treating an agent as authorized, and enforces that decision by issuing or refusing fresh agent tokens (#policy-evaluation-points). Agent tokens SHOULD NOT live longer than 24 hours (#agent-token-structure), so the decision is revisited at least that often.
 - **Revokes agent tokens.** When an agent can no longer be trusted, the AP revokes its agent token at the agent's PS (#token-revocation). The PS is the only recipient of an agent token revocation.
@@ -555,6 +555,8 @@ An agent token is a JWT with `typ: aa-agent+jwt`. Its header and the claims `iss
 - `cnf`: `jwk` is the agent's public key
 - `exp`: Agent tokens SHOULD NOT have a lifetime exceeding 24 hours.
 
+An agent MUST generate a new signing key each time it refreshes its agent token. A verifier accepts an agent key only while a token binding it is unexpired, so the key is exposed for at most one agent token's lifetime (#why-algorithms).
+
 Required payload claims specific to agent tokens:
 - `sub`: Agent identifier (stable across fresh agent tokens and rotations of the request-signing key (#agent-identifiers))
 
@@ -570,7 +572,7 @@ Agents present agent tokens via the `Signature-Key` header ([@!OpenID.SignatureK
 
 ```http
 Signature-Key: sig=jwt;
-    jwt="eyJhbGciOiJFZDI1NTE5IiwidHlwIjoiYWEtYWdlbnQrand0Iiwia2lkIjoiYXAta2V5LTEifQ..."
+    jwt="eyJhbGciOiJNTC1EU0EtNjUiLCJ0eXAiOiJhYS1hZ2VudCtqd3QiLCJraWQiOiJhcC1rZXktMSJ9..."
 ```
 
 ### Agent Token Verification
@@ -930,7 +932,7 @@ Optional payload claims:
 ```json
 {
   "typ": "aa-person+jwt",
-  "alg": "Ed25519",
+  "alg": "ML-DSA-65",
   "kid": "ps-key-1"
 }
 ```
@@ -941,8 +943,8 @@ Optional payload claims:
   "dwk": "aauth-person.json",
   "aud": "https://resource.example",
   "sub": "8f14e45fceea167a5a36dedd4bea2543",
-  "cnf": { "jwk": { "kty": "OKP", "crv": "Ed25519",
-                    "x": "NzbLsXh8uDCcd...", "alg": "Ed25519" } },
+  "cnf": { "jwk": { "kty": "RSA", "n": "0vx7agoebGcQ...",
+                    "e": "AQAB", "alg": "RS256" } },
   "mission_s256": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
   "jti": "pt-3ab910",
   "iat": 1730217600,
@@ -958,7 +960,7 @@ Agents present person tokens via the `Signature-Key` header ([@!OpenID.Signature
 
 ```http
 Signature-Key: sig=jwt;
-    jwt="eyJhbGciOiJFZDI1NTE5IiwidHlwIjoiYWEtcGVyc29uK2p3dCJ9..."
+    jwt="eyJhbGciOiJNTC1EU0EtNjUiLCJ0eXAiOiJhYS1wZXJzb24rand0In0..."
 ```
 
 The person token's `cnf.jwk` is the same key that signed the request, so HTTP Message Signature verification proceeds identically to the agent-token case. Once an auth token has been issued for a resource, the agent presents the auth token on subsequent requests the resource authorizes on it (#auth-token-usage).
@@ -1874,7 +1876,7 @@ Agents present auth tokens via the `Signature-Key` header ([@!OpenID.SignatureKe
 
 ```http
 Signature-Key: sig=jwt;
-    jwt="eyJhbGciOiJFZDI1NTE5IiwidHlwIjoiYWEtYXV0aCtqd3QiLCJraWQiOiJhcy1rZXktMSJ9..."
+    jwt="eyJhbGciOiJNTC1EU0EtNjUiLCJ0eXAiOiJhYS1hdXRoK2p3dCIsImtpZCI6ImFzLWtleS0xIn0..."
 ```
 
 Once an auth token has been issued for a resource, the agent presents it via `Signature-Key` on subsequent requests the resource authorizes on it. Where an endpoint's requirement names a different token, the agent presents that one: an endpoint that decides on the agent's identity answers `requirement=agent-token` (#requirement-agent-token), and an auth token carries no agent identifier, so the agent presents its agent token there. The auth token's `cnf.jwk` is the same key that signed the request, so HTTP Message Signature verification proceeds identically to the agent-token case.
@@ -1981,8 +1983,8 @@ A sub-agent has its own agent identity — its own `aauth:local@domain` identifi
   "iss": "https://vendor.example",
   "dwk": "aauth-agent.json",
   "sub": "aauth:planner.7f3c+search1@vendor.example",
-  "cnf": { "jwk": { "kty": "OKP", "crv": "Ed25519",
-                    "x": "...", "alg": "Ed25519" } },
+  "cnf": { "jwk": { "kty": "RSA", "n": "...",
+                    "e": "AQAB", "alg": "RS256" } },
   "ps":  "https://ps.example",
   "parent_agent": "aauth:planner.7f3c@vendor.example"
 }
@@ -2247,16 +2249,21 @@ This section profiles HTTP Message Signatures ([@!RFC9421]) for AAuth. Signing r
 
 ### Signature Algorithms {#signature-algorithms}
 
-Every party MUST support `Ed25519` ([@!RFC8032]) and SHOULD support `ES256`. Algorithm identifiers are values from the IANA "JSON Web Signature and Encryption Algorithms" registry [@!IANA.JOSE.Algorithms], carried in the `alg` member of the JWK ([@!RFC7517]).
+AAuth uses two signature algorithms, `ML-DSA-65` ([@!RFC9964]) and `RS256` ([@!RFC7518], Section 3.3):
+
+- A key a PS, AS, or resource publishes at its `jwks_uri` MUST be `ML-DSA-65`. Every token a PS, AS, or resource signs, and every request it signs under the `jwks_uri` scheme (#keying-material), is therefore `ML-DSA-65`.
+- A key an AP publishes at its `jwks_uri` SHOULD be `ML-DSA-65`. An AP that cannot use `ML-DSA-65`, such as a self-hosted AP whose key storage does not support it, MAY use `RS256`.
+- An agent's signing key, the key bound in the `cnf` of its tokens, SHOULD be `RS256` and MAY be `ML-DSA-65`.
+
+An `RS256` key MUST have a modulus of at least 2048 bits. `RS256` is for agent keys and for APs that cannot use `ML-DSA-65`. A PS, AS, or resource MUST NOT publish an `RS256` key at its `jwks_uri` for AAuth, and a verifier MUST reject a token or request signature whose key it obtained from the `jwks_uri` of a PS, AS, or resource when that key is not `ML-DSA-65`. Every verifier MUST support both algorithms for agent keys and AP keys. (#why-algorithms) gives the reasons.
+
+Algorithm identifiers are values from the IANA "JSON Web Signature and Encryption Algorithms" registry [@!IANA.JOSE.Algorithms], carried in the `alg` member of the JWK ([@!RFC7517]).
 
 Every key AAuth conveys or references is subject to the Algorithm Determination rules of the OpenID Signature Keys specification ([@!OpenID.SignatureKeys]). In particular:
 
 - The `alg` member MUST be present and MUST be a fully-specified identifier, one that determines the signature operation completely, including curve and hash. A verifier MUST reject a key whose `alg` is absent.
-- The polymorphic `EdDSA` identifier MUST NOT be used. Use `Ed25519` (or `Ed448`), which [@!RFC9864] registered as its fully-specified replacements.
 - `none`, any algorithm whose JOSE Implementation Requirement is `Prohibited`, and symmetric algorithms (the `oct` key type and the `HS256`, `HS384`, and `HS512` identifiers) MUST NOT be used.
 - A verifier MUST reject a key whose `kty` or, where present, `crv` disagrees with its `alg`.
-
-`ES256` is RECOMMENDED where a platform's keys are ECDSA on P-256, such as hardware-backed keys whose secure enclave does not offer Ed25519. The ML-DSA identifiers registered by [@!RFC9964] are fully specified and are used directly as the `alg` value.
 
 ### Keying Material {#keying-material}
 
@@ -2310,7 +2317,7 @@ Authorization: AAuth session-token-placeholder
 Signature-Input: sig=("@method" "@authority" "@path"
     "authorization" "signature-key");created=1730217600
 Signature: sig=:BASE64URL-SIGNATURE-PLACEHOLDER:
-Signature-Key: sig=jwt;jwt="eyJhbGciOiJFZDI1NTE5IiwidHlwIjoiYWEtYWdlbnQrand0Iiwia2lkIjoiYXAta2V5LTEifQ.PLACEHOLDER.PLACEHOLDER"
+Signature-Key: sig=jwt;jwt="eyJhbGciOiJNTC1EU0EtNjUiLCJ0eXAiOiJhYS1hZ2VudCtqd3QiLCJraWQiOiJhcC1rZXktMSJ9.PLACEHOLDER.PLACEHOLDER"
 ```
 
 #### Signature Parameters
@@ -2384,7 +2391,7 @@ Agent tokens (#agent-tokens), person tokens (#person-tokens), resource tokens (#
 
 Header:
 
-- `alg`: Signing algorithm, per (#signature-algorithms). A fully-specified identifier is REQUIRED; `Ed25519` is RECOMMENDED. Implementations MUST NOT accept `none`, the polymorphic `EdDSA` identifier, or any symmetric algorithm.
+- `alg`: Signing algorithm, per (#signature-algorithms). A fully-specified identifier is REQUIRED. A PS, AS, or resource signs with `ML-DSA-65`; an AP signs with `ML-DSA-65`, or with `RS256` if it cannot use `ML-DSA-65`. Implementations MUST NOT accept `none`, the polymorphic `EdDSA` identifier, or any symmetric algorithm.
 - `typ`: The token type, `aa-<type>+jwt`. A recipient MUST check `typ` before acting on any AAuth JWT (#person-token-not-authorization).
 - `kid`: Key identifier of the issuer's signing key in its JWKS.
 
@@ -3038,6 +3045,10 @@ Several architectural properties mitigate this centralization risk. The person c
 
 All HTTPS connections MUST use TLS 1.2 or later, following the recommendations in BCP 195 [@!RFC9325].
 
+## Quantum Adversaries {#quantum-adversaries}
+
+Keys at the `jwks_uri` of a PS, AS, or resource are `ML-DSA-65` (#signature-algorithms) and resist a quantum adversary, as do AP keys that are `ML-DSA-65`. An `RS256` agent key does not. Its exposure is bounded instead: the agent generates a new key with each agent token (#agent-token-structure), and a forged signature is useful only while a verifier accepts the key, which ends when the agent token expires. A signature captured today and broken later gains the adversary nothing, unlike ciphertext. If breaking an `RS256` key within an agent token's lifetime becomes feasible, agents move to `ML-DSA-65`, which every verifier already supports; shortening the agent token's lifetime is the first response (#why-algorithms).
+
 ## Non-Repudiation and Audit After Key Rotation
 
 AAuth signatures prove authenticity at request time: a valid HTTP Message Signature shows that the signer held the private key bound to the presented identity when the request was made (proof-of-possession). This is request-time authentication, not long-term non-repudiation. Agent keys are short-lived and agent providers rotate their JWKS; once a key is removed from the issuer's JWKS, a signature made with it can no longer be verified by re-fetching the JWKS later. The persistent identifiers — the agent token's `sub` and the person's directed `sub` — do not by themselves cryptographically prove that a specific key signed a specific request at a specific time once that key is gone.
@@ -3536,6 +3547,27 @@ A recipient cannot distinguish a token it never saw from one it saw and no longe
 
 Any report to the agent provider, even a count of downstream revocations, would tell it which resources the person uses through that agent, which is what the PS exists to keep from it. The AS's report to the PS discloses nothing, since the PS already knows the resource as the person token's `aud`. The person is the party the rule protects, so a PS MAY report the per-recipient outcome to them.
 
+### Why ML-DSA-65 and RS256 {#why-algorithms}
+
+**Server keys are long-lived.** A key at a `jwks_uri` signs for as long as it is published. A quantum adversary that recovers an AP's key can mint agent tokens for every agent at that AP until the key is removed, and one that recovers a PS's or AS's key can mint person or auth tokens. These keys need a post-quantum algorithm now. `ML-DSA-65` rather than `ML-DSA-44`: `ML-DSA-44` saves about 1.2 KB per signature, but the macOS Secure Enclave holds only `ML-DSA-65` and `ML-DSA-87` keys, so verifiers would need `ML-DSA-65` regardless.
+
+**An AP that cannot use `ML-DSA-65` uses `RS256`.** A self-hosted AP may keep its key in a hardware security key, a TPM, or a key management service that supports `RSA` but not yet `ML-DSA`, or run on a platform whose libraries lack `ML-DSA`. Requiring `ML-DSA-65` would exclude those APs. The cost is limited to the AP's own agents: an adversary who recovers an `RS256` AP key can mint agent tokens for that AP's agents until the AP replaces the key. For a self-hosted AP, those are one person's agents. PS, AS, and resource keys, whose tokens vouch for people and grant authorization, stay `ML-DSA-65`. Every verifier supports `RS256` already for agent keys, so allowing it for AP keys adds no algorithm.
+
+**Agent keys are short-lived.** An agent generates a new key each time it refreshes its agent token (#agent-token-structure), and a verifier accepts the key only while a token binding it is unexpired. An adversary has to break an agent key within one agent token's lifetime: at most 24 hours, and typically one hour.
+
+**Size decides the agent key.** Every agent request carries a token in `Signature-Key` and the request signature in `Signature`. With an `ML-DSA-65` AP key and an agent token carrying typical claims, the three signature header fields measure:
+
+| Agent key | `Signature-Key` | `Signature` | All three fields |
+|---|---|---|---|
+| `ML-DSA-65` | 8,335 bytes | 4,429 bytes | 12,858 bytes |
+| `RS256` (2048-bit) | 5,327 bytes | 361 bytes | 5,782 bytes |
+
+An `ML-DSA-65` agent key exceeds the default 8 KB limit on a single header field in nginx and Apache httpd, and the 10 KB limit on all request headers in Amazon API Gateway HTTP APIs, and it leaves 3.5 KB of the Node.js 16 KB default for every other header. An `RS256` agent key fits all of them. With an `RS256` AP key, the three fields measure 1,707 bytes with an `RS256` agent key and 8,783 bytes with an `ML-DSA-65` agent key. Agents move to `ML-DSA-65` when breaking a classical key within an agent token's lifetime becomes feasible, or sooner where the request path accommodates the size, which is why every verifier supports `ML-DSA-65` for agent keys now.
+
+**Why `RS256` for the classical algorithm.** OpenID Connect requires every OpenID Provider to support `RS256` ([@!OpenID.Core], Section 15.1), so it is present in every OpenID Connect and JOSE library and every cloud key management service an implementer is likely to use. `RSA` verification is faster than `Ed25519` or `ES256` verification, and a verifier checks an agent signature on every request. `Ed25519` would save about 650 bytes per request. Generating an `RSA` key takes tens of milliseconds, once per agent token.
+
+**Why not `ES256`.** `ES256` was RECOMMENDED for hardware-backed keys on platforms without `Ed25519`. Agent keys are generated in software with each agent token, so hardware matters only for server keys. Those are `ML-DSA-65`, or `RS256` for an AP whose key storage lacks `ML-DSA`; hardware security keys, TPMs, and key management services that lack `ML-DSA` support `RSA`.
+
 ### In Brief
 
 - **URL-based server identity**: HTTPS URLs as server identifiers, and an agent identifier that names its provider's domain, enable dynamic ecosystems without pre-registration.
@@ -3661,6 +3693,10 @@ The technology described in this specification was made available from contribut
 # Document History
 
 [[ To be removed from the final specification ]]
+
+- -01
+  - `ML-DSA-65` and `RS256` replace `Ed25519` (MUST) and `ES256` (SHOULD) ((#signature-algorithms), (#why-algorithms), (#quantum-adversaries)). PS, AS, and resource keys are `ML-DSA-65`; AP keys are `ML-DSA-65`, or `RS256` for an AP that cannot use `ML-DSA-65`; agent keys are `RS256` or `ML-DSA-65`. Every verifier supports both.
+  - An agent generates a new signing key each time it refreshes its agent token (#agent-token-structure).
 
 - -00
   - Contributed to the OpenID Foundation AAuth Working Group as AAuth Protocol 1.0, from draft-hardt-oauth-aauth-protocol-11, with the changes in the -12 editor's copy.
