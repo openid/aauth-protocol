@@ -2370,6 +2370,19 @@ Every key an AAuth server publishes at its `jwks_uri` MUST carry a fully-specifi
 
 A verifier MUST select the key matching `kid` without requiring any other member of the JWKS to be usable, and MUST NOT fail because an unselected member names a key type or algorithm it does not implement.
 
+A server SHOULD publish a grease member ([@?RFC9170]) in its JWKS, so that verifiers exercise that rule against every server rather than first against the server that publishes a new algorithm. A grease member is a JWK whose `kty`, `alg`, and `kid` are random strings that no registry assigns, chosen by the server and replaced whenever it rotates its keys. It MAY carry other members with random names and values. The server never signs with a grease member, so no `Signature-Key` header or JWT header names its `kid`. The values are random rather than reserved, so a verifier cannot recognize a grease member and skip it (#why-jwks-grease).
+
+```json
+{
+  "keys": [
+    { "kty": "AKP", "alg": "ML-DSA-65", "kid": "key-1",
+      "pub": "..." },
+    { "kty": "qzvhtrpe", "alg": "qzvhtrpe-7", "kid": "Kp4wN2xd",
+      "mvkl": "c2Fy9Q" }
+  ]
+}
+```
+
 Implementations MUST cache JWKS responses and SHOULD respect HTTP cache headers (`Cache-Control`, `Expires`). On an unknown `kid` in a JWT header, an implementation SHOULD refresh the cached JWKS for that issuer. Implementations MUST NOT fetch a given issuer's JWKS more frequently than once per minute. If a JWKS fetch fails, implementations SHOULD use the cached JWKS if available and SHOULD retry with exponential backoff. Cached JWKS entries SHOULD be discarded after a maximum of 24 hours regardless of cache headers.
 
 If a cached key matching the JWT `kid` fails signature verification, the verifier SHOULD refresh the issuer's JWKS once and retry before returning `unknown_key` (if the key is then absent) or `invalid_jwt` (if verification still fails), subject to the once-per-minute floor.
@@ -3536,6 +3549,12 @@ A recipient cannot distinguish a token it never saw from one it saw and no longe
 
 Any report to the agent provider, even a count of downstream revocations, would tell it which resources the person uses through that agent, which is what the PS exists to keep from it. The AS's report to the PS discloses nothing, since the PS already knows the resource as the person token's `aud`. The person is the party the rule protects, so a PS MAY report the per-recipient outcome to them.
 
+### Why Grease Members in a JWKS {#why-jwks-grease}
+
+A verifier that stops on a JWKS member it cannot parse fails only when a server publishes an unfamiliar key, and no server does that until the next algorithm arrives. The failure would then appear in production, against the first server to adopt that algorithm, and would push servers to keep new keys out of their JWKS. A grease member makes every JWKS exercise the path from the start, as GREASE does for TLS ([@?RFC8701]).
+
+The OpenID Signature Keys specification declined reserved grease values for its scheme registry, because a reserved value becomes a filterable synonym for "unknown" that implementations special-case ([@?RFC9170]). Random values avoid that: nothing distinguishes a grease member from a key of an algorithm the verifier does not yet implement, which is the case the rule exists for.
+
 ### In Brief
 
 - **URL-based server identity**: HTTPS URLs as server identifiers, and an agent identifier that names its provider's domain, enable dynamic ecosystems without pre-registration.
@@ -3661,6 +3680,9 @@ The technology described in this specification was made available from contribut
 # Document History
 
 [[ To be removed from the final specification ]]
+
+- -01
+  - Servers SHOULD publish a grease member with random values in their JWKS ((#jwks-discovery), (#why-jwks-grease)).
 
 - -00
   - Contributed to the OpenID Foundation AAuth Working Group as AAuth Protocol 1.0, from draft-hardt-oauth-aauth-protocol-11, with the changes in the -12 editor's copy.
