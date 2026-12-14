@@ -715,12 +715,12 @@ Which delivery to use is the resource's choice, per invocation. The `401` needs 
 
 ## Authorization Endpoint {#authorization-endpoint-request}
 
-A resource MAY publish an `authorization_endpoint` in its metadata (#resource-metadata). It lets an agent request access for a scope before calling the resource, instead of waiting for a challenge. The agent MUST present a person token (#person-tokens) via the `Signature-Key` header, and the resource MUST verify it (#person-token-verification). A request without one is answered per (#requirement-person-token).
+A resource MAY publish an `authorization_endpoint` in its metadata (#resource-metadata). It lets an agent request access before calling the resource, instead of waiting for a challenge: for a scope, for an account (#account-binding), or for both. A `POST` requests authorization. A `GET` reports the accounts the person holds at the resource, and a `DELETE` removes one (#authorization-endpoint-accounts). The agent MUST present a person token (#person-tokens) via the `Signature-Key` header, and the resource MUST verify it (#person-token-verification). A request without one is answered per (#requirement-person-token).
 
 **Request parameters:**
 
-- `scope` (REQUIRED unless a companion specification defines a replacement request parameter, such as R3's `r3_operations` ([@?AAuth.R3])): A space-separated string of scope values the agent is requesting (#scopes).
-- `account` (OPTIONAL): A string identifying which account at the resource the authorization is for, drawn from the resource's own account namespace (#account-binding).
+- `scope` (OPTIONAL): A space-separated string of scope values the agent is requesting (#scopes). When it is absent, the resource applies its own default. A companion specification MAY define a replacement request parameter, such as R3's `r3_operations` ([@?AAuth.R3]).
+- `account` (OPTIONAL): A string identifying which account at the resource the agent asks to act for, drawn from the resource's own account namespace (#account-binding). A resource that needs an account and receives none answers `account_required`. A resource that establishes accounts during its own interaction (#resource-initiated-interaction) accepts a request without one and returns the account the person chose to the PS.
 
 ```http
 POST /authorize HTTP/1.1
@@ -734,6 +734,14 @@ Signature-Key: sig=jwt;jwt="eyJhbGc..."
 
 {
   "scope": "data.read data.write"
+}
+```
+
+A request for an account alone:
+
+```json
+{
+  "account": "dick@example.com"
 }
 ```
 
@@ -764,7 +772,37 @@ The resource returns a resource token (#resource-token-structure), with `aud` se
 }
 ```
 
+When the request named an account, the resource token carries `account`. When the resource needs its own flow first, to connect the account or to obtain a scope it satisfies there, the resource token carries `interaction` (#resource-initiated-interaction). A resource token can carry both.
+
 The agent sends the resource token to its PS's auth token endpoint (#ps-token-endpoint).
+
+### Accounts at the Resource {#authorization-endpoint-accounts}
+
+A `GET` to the authorization endpoint returns the accounts the person holds at the resource:
+
+```json
+{
+  "accounts": [
+    {
+      "account": "dick@example.com",
+      "scope": "calendar.readonly calendar.events"
+    },
+    {
+      "account": "9341457618438679",
+      "label": "Acme Ltd",
+      "scope": "accounting.read"
+    }
+  ]
+}
+```
+
+- `account` (REQUIRED): The account, as the agent names it in a request.
+- `label` (OPTIONAL): A name for the account the person recognizes, when `account` is not one.
+- `scope` (OPTIONAL): The scope values the resource holds for the account. For an AAuth-to-OAuth proxy, these are the upstream scopes the person granted.
+
+The response reports state the resource owns. It does not report which agents a PS has authorized for an account: that decision, and its revocation, belong to the PS (#account-binding).
+
+A `DELETE` with an `account` query parameter removes the account: the resource discards what it holds for the person and that account, revoking any upstream grant. It answers `200 OK` with `status` `removed` and the `account`, or `invalid_account` when the person holds no such account.
 
 ### Authorization Endpoint Error Responses {#authorization-endpoint-error-responses}
 
@@ -773,13 +811,14 @@ The agent sends the resource token to its PS's auth token endpoint (#ps-token-en
 | `invalid_request` | 400 | Missing or invalid parameters |
 | `invalid_scope` | 400 | Requested scope not recognized by the resource |
 | `invalid_account` | 400 | The `account` named is not held by the person the person token identifies |
+| `account_required` | 400 | The resource needs an `account` and the request named none. The response SHOULD include the resource's `account_description` |
 | `server_error` | 500 | Internal error |
 
 Errors use the error response format (#error-response-format). A person token that fails verification is answered with `401` and `Signature-Error` (#verification), not with a code from this table.
 
 ## Resource Token {#resource-token}
 
-A resource token is what a resource hands the agent to carry to the agent's PS. It binds the resource's identity, the person's identity, the agent's signing key, and the requested scope, so that the PS or AS issuing the auth token knows exactly what was asked, by whom, for whom.
+A resource token is what a resource hands the agent to carry to the agent's PS. It binds the resource's identity, the person's identity, the agent's signing key, and what is requested (a scope, an account, or both), so that the PS or AS issuing the auth token knows exactly what was asked, by whom, for whom.
 
 A resource MUST verify a person token (#person-token-verification) or an auth token (#auth-token-verification) on the request before it issues a resource token: the token's `ps`, `sub`, and `presented_jti` are copied from the token the request carried. On the authorization endpoint that is the person token; on any other endpoint it is whichever the request carried. A resource that has verified neither MUST challenge with `requirement=person-token` (#requirement-person-token) instead.
 
@@ -804,12 +843,14 @@ A resource token carries no agent identifier. The recipient learns the agent's i
 
 Optional payload claims:
 
-- `scope`: Requested scopes, as a space-separated string. Present unless a companion specification defines an authorization claim that replaces it, as R3 does ([@?AAuth.R3]).
-- `account`: Echoes the `account` parameter of the request that produced this token (#account-binding).
+- `scope`: Requested scopes, as a space-separated string, for the PS or AS to consent to. A resource MAY satisfy requested scopes through its own interaction (#resource-initiated-interaction) and leave them out; it then enforces them itself (#scopes). A companion specification MAY define an authorization claim that replaces `scope`, as R3 does ([@?AAuth.R3]).
+- `account`: The account the authorization is for (#account-binding): the `account` parameter of the request that produced this token, or the account the person chose during the resource's interaction. Either that string, or an object with `id`, the string, and `label`, a name for the account the person recognizes, which the PS shows in place of `id`.
 - `login_hint`: A hint about who the authorization is for, per [@!OpenID.Core] Section 3.1.2.1, for a resource that knows it. The agent passes the value to its PS as the `login_hint` parameter of the token request (#ps-token-endpoint) and MUST NOT alter it. The PS MAY ignore it. A resource MUST check the claims in the auth token it receives against what it asked for rather than assuming the hint was honored.
 - `mission_s256`: REQUIRED when the presented token carried one, copied unchanged.
 - `tenant`: Copied from the presented token when it carried one.
 - `interaction`: Present when the resource requires its own user-facing flow, such as an OAuth authorization at a third-party service, before the PS can issue an auth token (#resource-initiated-interaction). Contains `url`, the HTTPS URL of the resource's interaction endpoint, and `code`, the interaction code to present there.
+
+A resource token MUST carry at least one of `scope`, `account`, `interaction`, or an authorization claim a companion specification defines.
 
 Resource tokens SHOULD NOT have a lifetime exceeding 5 minutes. A resource token's lifetime is independent of any mission it names: the PS verifies that the mission is active when it acts on the token. If a resource token expires before it is redeemed, the agent MUST obtain a fresh one from the resource and submit a new token request. The PS SHOULD remember prior consent decisions within a mission so the user is not re-prompted for the same resource and scope. ASes are not required to enforce replay detection on resource tokens.
 
@@ -1045,8 +1086,8 @@ When the resource token carries an `interaction` claim (#resource-token-structur
 1. The PS returns `202` to the agent with its own interaction URL, as for any consent interaction.
 2. The user arrives at the PS's interaction page. The PS shows an interstitial explaining that the resource requires additional permissions.
 3. The PS redirects the user to the resource's interaction endpoint using the standard callback pattern, where `ps_callback_url` is a PS-generated, per-flow URL: `{interaction.url}?code={interaction.code}&callback={ps_callback_url}`
-4. The resource completes its own flow. The resource MUST redirect the user to the `callback` URL when its flow completes, successfully or with an error per (#interaction-callback-errors).
-5. If the callback carries an `error` parameter, the PS abandons the authorization and returns the mapped polling error to the agent. Otherwise it continues with its own consent step.
+4. The resource completes its own flow. The resource MUST redirect the user to the `callback` URL when its flow completes, successfully or with an error per (#interaction-callback-errors). On success, when the flow established an account the resource token did not name, the resource MUST add a `resource_token` parameter, `{ps_callback_url}?resource_token={jwt}`, carrying a fresh resource token for the account the person chose. It MAY add one when the resource token named the account, for example to supply its `label`. The fresh token has the same `iss`, `aud`, `ps`, `sub`, `presented_jti`, `agent_jkt`, `mission_s256`, and `tenant` as the resource token the PS is acting on, carries `account`, and carries no `interaction`.
+5. If the callback carries an `error` parameter, the PS abandons the authorization and returns the mapped polling error to the agent. If it carries `resource_token`, the PS verifies it per (#resource-token-verification), checks that the claims listed in step 4 equal those of the resource token it is acting on, that it carries `account` and no `interaction`, and, when the first token carried `account`, that both name the same account. On any mismatch it abandons the authorization with `invalid_resource_token`. Otherwise it acts on the account the fresh token names. It then continues with its own consent step, which it MAY skip when the person has already authorized this agent for this account at this resource (#account-binding).
 6. On user approval, the PS issues the auth token and resolves the agent's pending request.
 
 In four-party access the PS resolves the resource's interaction before its PS-to-AS token request (#ps-to-as-token-request), and the AS issues the auth token.
@@ -2212,7 +2253,8 @@ Role-specific fields:
 - `jwks_uri` (REQUIRED when the resource issues resource tokens or makes signed calls): URL to the resource's JSON Web Key Set. A resource that only verifies agent signatures has no keys to publish and MAY omit it.
 - `access_mode` (OPTIONAL): The credential flow the resource expects, so an agent can plan its first call. Values defined by this document: `agent-token` (the agent signs with its agent token), `person-token` (the agent signs with a person token), `session-token` (the agent completes the resource's interaction flow and receives a session token via `AAuth-Access`), and `auth-token` (the agent obtains an auth token from its PS using a resource token; the initial call MUST present a person token). Default: `agent-token`. Extensions MAY define further values, recorded in the AAuth Access Mode Value Registry (#aauth-access-mode-value-registry); R3 ([@?AAuth.R3]) defines `per-call`. An agent that does not recognize a value proceeds as with no declaration. The declaration is advisory: a resource MAY return any `AAuth-Requirement` at runtime (#requirement-responses) and MAY apply different modes to different endpoints. An agent MAY use `access_mode` to skip resources its setup cannot satisfy, for example a PS-less agent and `auth-token`.
 - `authorization_endpoint` (OPTIONAL): URL where agents request authorization (#authorization-endpoint-request). When absent, the resource issues resource tokens with `401` or deferred `202` responses (#deferred-auth-token), and interaction requirements with `202` responses (#interaction-required).
-- `scope_descriptions` (OPTIONAL): Object mapping scope values to Markdown strings for consent display (#scopes).
+- `scope_descriptions` (OPTIONAL): Object mapping scope values to Markdown strings that describe each scope to agents and for consent display (#scopes).
+- `account_description` (OPTIONAL): A string telling agents what identifies an account at this resource, such as "Google account email address", so that an agent can ask the person which account to name (#account-binding). Present when the person knows the identifier. A resource whose accounts are opaque identifiers, which the person picks during the resource's own interaction, omits it.
 - `signature_window` (OPTIONAL): Integer. The signature validity window in seconds for the `created` timestamp (#verification). Default: 60. A resource MAY advertise a larger value for agents with poor clock synchronization, or a smaller one.
 - `additional_signature_components` (OPTIONAL): Array of HTTP message component identifiers ([@!RFC9421]) that agents MUST include in the `Signature-Input` covered components when signing requests to this resource, in addition to the base components (#covered-components). A component that describes a body, such as `content-digest` or `content-type`, applies only to requests that carry a body; a bodyless request, such as a poll (#polling-with-get), does not cover it.
 - `revocation_endpoint` (RECOMMENDED for a resource that accepts person tokens): URL where the issuer of an auth token or person token for this resource revokes it (#token-revocation). A resource that accepts only agent tokens receives no revocations and need not publish one.
@@ -2726,6 +2768,7 @@ Content-Type: application/problem+json
 | `expired` | 408 | Timed out |
 | `revoked` | 403 | A token the pending request depends on was revoked (#token-revocation): the resource token it was started for, the token it carried as `presented_token` or `subagent_token`, the upstream token of a chained request (#call-chaining), or the agent token of the agent that started it; or the agent's binding to the person was revoked (#agent-person-binding). `detail` SHOULD say which |
 | `invalid_code` | 410 | Interaction code not recognized or already consumed |
+| `invalid_resource_token` | 400 | The resource returned a resource token on the interaction callback that does not match the one the request was started for (#resource-initiated-interaction) |
 | `slow_down` | 429 | Polling too frequently; increase interval by 5 seconds |
 | `server_error` | 500 | Internal error |
 
@@ -2756,15 +2799,19 @@ Scopes appear in three places:
 2. **Resource token** (`scope`): The scope the resource is willing to grant.
 3. **Auth token** (`scope`): The scope actually granted. MUST NOT be broader than the resource token's scope.
 
+A resource that satisfies requested scopes through its own interaction, such as an AAuth-to-OAuth proxy whose scopes are granted at the upstream, leaves them out of the resource token (#resource-token-structure) and enforces them itself. They then appear in neither the resource token nor the auth token.
+
 The PS evaluates requested scopes against mission context (if present) and user consent. The AS evaluates scopes against resource policy. Either party may narrow the granted scope.
 
 ## Account Binding {#account-binding}
 
-A resource may hold more than one account for the same person: an AAuth-to-OAuth proxy where a user has connected several accounts, a SaaS product where someone belongs to several workspaces. Scope says what the agent may do; `account` says which account it may do it to.
+A resource may hold more than one account for the same person: an AAuth-to-OAuth proxy where a user has connected several accounts, a SaaS product where someone belongs to several workspaces. `account` says which account an agent may act for; scope, when present, says what it may do there.
 
-The OPTIONAL `account` parameter of the authorization endpoint request (#authorization-endpoint-request) binds an authorization to one account. Its value is a string from the resource's own account namespace, such as an email address, a workspace identifier, or a tenant id. This specification gives it no structure and no meaning; only the resource interprets it.
+An agent asks for an account with the `account` parameter of the authorization endpoint request (#authorization-endpoint-request). Its value is a string from the resource's own account namespace, such as an email address, a workspace identifier, or a tenant id. This specification gives it no structure and no meaning; only the resource interprets it. A resource that publishes `account_description` (#resource-metadata) tells agents what that string is, so an agent can ask the person for it. Where the person does not know the identifier, such as a numeric company id, the resource establishes the account during its own interaction and returns it to the PS on the callback (#resource-initiated-interaction). An agent learns such an account afterwards from the authorization endpoint (#authorization-endpoint-accounts) and names it from then on.
 
-When the request carried `account`, the resource echoes it as the `account` claim of the resource token, the PS or AS copies it into the auth token, and the resource enforces per-account access from the token it receives. Different accounts yield different auth tokens. `account` is not `login_hint` (#why-account-not-login-hint).
+The resource puts the account in the `account` claim of the resource token, with a `label` when the identifier is not one the person would recognize. The account is what the person is asked to authorize: whether this agent may act for that account at the resource. A resource token MAY carry `account` without `scope`. It then asks for the account alone, and the resource decides what the agent may do with it. The PS SHOULD record the person's decision for the agent, the resource, and the account, and MAY issue later auth tokens for the same three without asking again. The PS or AS copies the account into the auth token as a string, and the resource enforces per-account access from the token it receives. Different accounts yield different auth tokens. When the person withdraws an agent's authorization for an account, the PS revokes the auth tokens it issued for it (#token-revocation). `account` is not `login_hint` (#why-account-not-login-hint).
+
+The resource holds the accounts; the PS holds the authorizations. The resource reports its accounts at the authorization endpoint and never needs to learn which agents a PS has authorized: it sees only the auth tokens agents present, and the PS revokes those it withdraws.
 
 ## Token Revocation {#token-revocation}
 
@@ -3210,7 +3257,7 @@ This specification registers the following claims in the IANA "JSON Web Token Cl
 | `parent_agent` | Parent agent identifier in a sub-agent's agent token | OpenID Foundation AAuth Working Group - openid-specs-aauth@lists.openid.net | This document |
 | `presented_jti` | The `jti` of the person token or auth token a resource token is bound to | OpenID Foundation AAuth Working Group - openid-specs-aauth@lists.openid.net | This document |
 | `mission_s256` | SHA-256 hash of the approved mission JSON, in person, resource, and auth tokens | OpenID Foundation AAuth Working Group - openid-specs-aauth@lists.openid.net | This document |
-| `account` | Account the authorization is for, in resource and auth tokens | OpenID Foundation AAuth Working Group - openid-specs-aauth@lists.openid.net | This document |
+| `account` | Account the authorization is for, in resource and auth tokens: a string, or in a resource token an object with `id` and `label` | OpenID Foundation AAuth Working Group - openid-specs-aauth@lists.openid.net | This document |
 | `interaction` | Resource interaction step required before authorization, an object with `url` and `code`, in a resource token | OpenID Foundation AAuth Working Group - openid-specs-aauth@lists.openid.net | This document |
 
 ## URI Scheme Registration
@@ -3526,7 +3573,7 @@ The OpenID Signature Keys specification uses `400` for most signature failures a
 
 ### Why `account` Is Not `login_hint` {#why-account-not-login-hint}
 
-`account` selects; it does not hint. `login_hint` ([@!OpenID.Core], Section 3.1.2.1) is a hint about who to authenticate at the party receiving it, and is consumed during a login. Nobody is being authenticated by `account`: the account is already connected at the resource, and the value has to survive into the issued tokens as a claim. Overloading `login_hint` would also conflate the person logging in at their PS with the account being acted on at the resource, which may belong to different namespaces entirely.
+`account` selects; it does not hint. `login_hint` ([@!OpenID.Core], Section 3.1.2.1) is a hint about who to authenticate at the party receiving it, and is consumed during a login. Nobody is being authenticated by `account`: it names an account at the resource, and the value has to survive into the issued tokens as a claim. Overloading `login_hint` would also conflate the person logging in at their PS with the account being acted on at the resource, which may belong to different namespaces entirely.
 
 ### Why a Revocation Has No "Not Found" {#why-revocation-no-not-found}
 
@@ -3661,6 +3708,13 @@ The technology described in this specification was made available from contribut
 # Document History
 
 [[ To be removed from the final specification ]]
+
+- -01
+  - The account is what the person authorizes: a resource token MAY carry `account` without `scope`, and the PS MAY remember the decision per agent, resource, and account ((#account-binding)).
+  - The authorization endpoint's `scope` is OPTIONAL. Added `GET` and `DELETE` for the person's accounts at the resource ((#authorization-endpoint-accounts)), and the `account_required` error.
+  - A resource MAY satisfy requested scopes through its own interaction and leave them out of the resource token ((#scopes)).
+  - The resource's interaction callback MAY carry a fresh resource token naming the account the person chose, and the PS MAY skip its consent when the account is already authorized ((#resource-initiated-interaction)). Added the `invalid_resource_token` polling error.
+  - Resource metadata `account_description`; the resource token's `account` MAY carry a `label`.
 
 - -00
   - Contributed to the OpenID Foundation AAuth Working Group as AAuth Protocol 1.0, from draft-hardt-oauth-aauth-protocol-11, with the changes in the -12 editor's copy.
