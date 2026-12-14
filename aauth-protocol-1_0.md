@@ -804,8 +804,6 @@ The response reports state the resource owns. It does not report which agents a 
 
 A `DELETE` with an `account` query parameter removes the account: the resource discards what it holds for the person and that account, revoking any upstream grant. It answers `200 OK` with `status` `removed` and the `account`, or `invalid_account` when the person holds no such account.
 
-Besides the agent, the PS that issued the person's `sub` MAY make either request, so that it can show the person their accounts at the resource and remove one. It signs as a server with the `jwks_uri` scheme (#keying-material), presents no person token, and names the person with a `sub` query parameter. The resource identifies the person as the signer's `issuer` and that `sub`, and MUST reject a signer it does not accept as a PS.
-
 ### Authorization Endpoint Error Responses {#authorization-endpoint-error-responses}
 
 | Error | Status | Meaning |
@@ -2312,7 +2310,7 @@ The signing key is conveyed in the `Signature-Key` header ([@!OpenID.SignatureKe
 | Person token (#person-tokens) | a resource, at its authorization endpoint or where it requires the person's identity | which person |
 | Auth token (#auth-tokens) | a resource, once it has authorized the agent | what is authorized |
 
-A PS, AS, AP, or resource making a request this document defines in its own right — a PS-to-AS token request (#ps-to-as-token-request), a revocation (#token-revocation), a PS's request to a resource's authorization endpoint (#authorization-endpoint-accounts), or a request to the pending URL any of these returns — MUST use the `jwks_uri` scheme. A companion specification MAY define the scheme for requests it defines, as AAuth Events ([@?AAuth.Events]) does with `self-jwt`. The `id` parameter MUST be the server's `issuer` as published in its metadata (#metadata-documents), and `dwk` MUST be that metadata document's well-known name: `aauth-person.json`, `aauth-access.json`, `aauth-agent.json`, or `aauth-resource.json`.
+A PS, AS, AP, or resource making a request this document defines in its own right — a PS-to-AS token request (#ps-to-as-token-request), a revocation (#token-revocation), or a request to the pending URL either one returns — MUST use the `jwks_uri` scheme. A companion specification MAY define the scheme for requests it defines, as AAuth Events ([@?AAuth.Events]) does with `self-jwt`. The `id` parameter MUST be the server's `issuer` as published in its metadata (#metadata-documents), and `dwk` MUST be that metadata document's well-known name: `aauth-person.json`, `aauth-access.json`, `aauth-agent.json`, or `aauth-resource.json`.
 
 ```http
 Signature-Key: sig=jwks_uri;id="https://ps.example";
@@ -3713,7 +3711,7 @@ The technology described in this specification was made available from contribut
 
 - -01
   - The account is what the person authorizes: a resource token MAY carry `account` without `scope`, and the PS MAY remember the decision per agent, resource, and account ((#account-binding)).
-  - The authorization endpoint's `scope` is OPTIONAL. Added `GET` and `DELETE` for the person's accounts at the resource, callable by the agent or by the PS ((#authorization-endpoint-accounts)), and the `account_required` error.
+  - The authorization endpoint's `scope` is OPTIONAL. Added `GET` and `DELETE` for the person's accounts at the resource ((#authorization-endpoint-accounts)), and the `account_required` error.
   - A resource MAY satisfy requested scopes through its own interaction and leave them out of the resource token ((#scopes)).
   - The resource's interaction callback MAY carry a fresh resource token naming the account the person chose, and the PS MAY skip its consent when the account is already authorized ((#resource-initiated-interaction)). Added the `invalid_resource_token` polling error.
   - Resource metadata `account_description`; the resource token's `account` MAY carry a `label`.
