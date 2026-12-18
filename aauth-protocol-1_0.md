@@ -2219,7 +2219,7 @@ Role-specific fields:
 
 ### Resource Metadata Link Relation {#resource-metadata-link}
 
-The `aauth-resource` link relation ([@!RFC8288]) lets any HTTP response, and any HTML page, name the resource metadata document that governs what the response describes. It serves an agent that has reached a developer portal or an API host and does not yet have the resource identifier to append `/.well-known/aauth-resource.json` to.
+The `aauth-resource` link relation ([@!RFC8288]) lets any HTTP response, and any HTML page, name the AAuth resource metadata document for its link context ([@!RFC8288], Section 3.2). It serves an agent that has reached a developer portal or an API host and does not yet have the resource identifier to append `/.well-known/aauth-resource.json` to.
 
 A server MAY include a `Link` header field in any response:
 
@@ -3118,7 +3118,7 @@ This specification registers the following well-known URIs per [@!RFC8615]:
 This specification registers the following link relation type in the IANA Link Relation Types registry per [@!RFC8288], Section 4.2:
 
 - Relation Name: `aauth-resource`
-- Description: Refers to the AAuth resource metadata document for the resource that the link context belongs to or describes.
+- Description: Refers to the AAuth resource metadata document for the link context.
 - Reference: This document, (#resource-metadata-link)
 - Notes: The target MUST be a server identifier followed by `/.well-known/aauth-resource.json`; recipients verify the document against the URL it was fetched from and do not use the relation for key discovery.
 
